@@ -1849,13 +1849,13 @@ async function saveGitCode(){
     showMsg('gcMsg', '✓ GitCode 登录成功，正在绑定到华为云…', true);
     let bindOK = false, bindMsg = '', needUsername = false;
     try{
-      const r3 = await api('/api/accounts/run?id=' + encodeURIComponent(gcAccountId) + '&name=bindgitcode',
-                           {method: 'POST', timeoutMs: 120000});
-      if(r3 && !r3.error && r3.bound === true){
+      const r3 = await api('/api/accounts/run?id=' + encodeURIComponent(gcAccountId) + '&name=harmony-bind',
+                           {method: 'POST', timeoutMs: 180000});
+      if(r3 && !r3.error && (r3.ok === true || r3.git_bound === true || r3.already === true)){
         bindOK = true;
       }else{
-        bindMsg = (r3 && r3.error) || '绑定未生效';
-        needUsername = !!(r3 && r3.need_username);
+        bindMsg = (r3 && r3.error) || (r3 && r3.detail) || (r3 && r3.msg) || '绑定未生效';
+        needUsername = false;
       }
     }catch(be){
       bindMsg = be.message;
