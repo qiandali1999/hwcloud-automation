@@ -13,6 +13,9 @@
 # 使用方法：
 #   curl -fsSL https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/main/install.sh | bash
 #
+# 大陆服务器如果 raw.githubusercontent.com 打不开，可改走 gh-proxy：
+#   curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/main/install.sh | bash
+#
 # 或者：
 #   wget -qO- https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/main/install.sh | bash
 #
@@ -29,10 +32,35 @@ NC='\033[0m' # No Color
 
 # 配置变量
 INSTALL_DIR="/opt/hwcloud-demo"
-REPO_URL="https://github.com/qiandali1999/hwcloud-automation.git"
+REPO_URL="${REPO_URL:-https://github.com/qiandali1999/hwcloud-automation.git}"
 SERVICE_PORT="8899"
-GO_VERSION="1.22.0"
-NODE_VERSION="20"
+
+# 注意：必须与 go/go.mod 里声明的 Go 版本一致（当前 go 1.23.1）。
+# 以前这里写 1.22.0，而 go.mod 要求 1.23.1，Go 1.21+ 的自动 toolchain
+# 切换会再去 proxy.golang.org 下载一份 go1.23.1，于是机器上会同时出现
+# 两个 Go；大陆网络访问 proxy.golang.org / go.dev 会卡住甚至超时。
+GO_VERSION="1.23.1"
+NODE_VERSION="20.20.2"
+
+# Playwright 版本必须与 go/go.mod 里的 playwright-go v0.6100.0 对齐：
+# Go driver 1.61.1 使用 Chromium revision 1228；
+# Python playwright 1.61.0 下载的也是 revision 1228，两者才共用同一份浏览器。
+PLAYWRIGHT_PY_VERSION="1.61.0"
+CAMOUFOX_VERSION="0.5.8"
+
+# ── 大陆镜像 ─────────────────────────────────────────────────
+# 默认全部走国内镜像。需要直连官方源时，在执行前覆盖对应环境变量即可。
+# 镜像对应关系与说明见 docs/大陆网络镜像.md。
+GO_DOWNLOAD_MIRROR="${GO_DOWNLOAD_MIRROR:-https://mirrors.aliyun.com/golang}"
+GO_DOWNLOAD_FALLBACK="${GO_DOWNLOAD_FALLBACK:-https://golang.google.cn/dl}"
+GOPROXY_MIRROR="${GOPROXY_MIRROR:-https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}"
+NODE_DIST_MIRROR="${NODE_DIST_MIRROR:-https://mirrors.huaweicloud.com/nodejs}"
+NODE_DIST_FALLBACK="${NODE_DIST_FALLBACK:-https://registry.npmmirror.com/-/binary/node}"
+NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
+PIP_INDEX="${PIP_INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST:-https://registry.npmmirror.com/-/binary/playwright}"
+GH_PROXY="${GH_PROXY:-https://gh-proxy.com}"
+GH_PROXY_FALLBACK="${GH_PROXY_FALLBACK:-https://ghfast.top}"
 
 # 日志函数
 info() { echo -e "${BLUE}[INFO]${NC} $*"; }
@@ -40,6 +68,24 @@ success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 die() { error "$*"; exit 1; }
+
+# version_ge A B：A >= B 时返回 0
+version_ge() {
+    [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]
+}
+
+# 把 Go 的模块代理和 toolchain 策略固定下来。
+# GOTOOLCHAIN=local 很关键：它禁止 Go 因为 go.mod 版本更高而偷偷
+# 再下载一个 Go（那一步默认走 proxy.golang.org，大陆会卡死）。
+configure_go_env() {
+    local gobin="/usr/local/go/bin/go"
+    [ -x "$gobin" ] || gobin="$(command -v go)"
+    export GOPROXY="$GOPROXY_MIRROR"
+    export GOTOOLCHAIN=local
+    if [ -n "$gobin" ]; then
+        "$gobin" env -w GOPROXY="$GOPROXY_MIRROR" GOTOOLCHAIN=local >/dev/null 2>&1 || true
+    fi
+}
 
 # 显示欢迎信息
 show_banner() {
@@ -136,12 +182,17 @@ install_base_deps() {
 # 安装 Go
 install_go() {
     if command -v go &> /dev/null; then
-        local current_version=$(go version | awk '{print $3}' | sed 's/go//')
-        info "Go 已安装 (版本: $current_version)"
-        return
+        local current_version
+        current_version=$(go version | awk '{print $3}' | sed 's/^go//')
+        if version_ge "$current_version" "$GO_VERSION"; then
+            info "Go 已安装 (版本: $current_version，满足 >= $GO_VERSION)"
+            configure_go_env
+            return
+        fi
+        warn "已安装 Go $current_version 低于 go.mod 要求的 $GO_VERSION，将升级"
     fi
 
-    info "安装 Go $GO_VERSION..."
+    info "安装 Go $GO_VERSION（从大陆镜像下载）..."
 
     local arch=$(uname -m)
     case $arch in
@@ -151,37 +202,96 @@ install_go() {
         *) die "不支持的架构: $arch" ;;
     esac
 
-    wget -q "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" -O /tmp/go.tar.gz
+    local pkg="go${GO_VERSION}.linux-${arch}.tar.gz"
+    local urls=(
+        "${GO_DOWNLOAD_MIRROR%/}/${pkg}"
+        "${GO_DOWNLOAD_FALLBACK%/}/${pkg}"
+        "https://go.dev/dl/${pkg}"
+    )
+
+    local ok=0 url
+    for url in "${urls[@]}"; do
+        info "尝试下载: $url"
+        if wget -q --timeout=30 --tries=2 "$url" -O /tmp/go.tar.gz \
+            && [ -s /tmp/go.tar.gz ] \
+            && tar -tzf /tmp/go.tar.gz >/dev/null 2>&1; then
+            ok=1
+            break
+        fi
+        warn "下载失败: $url"
+    done
+
+    if [ "$ok" != "1" ]; then
+        die "Go 下载失败。可设置 GO_DOWNLOAD_MIRROR 指向可用镜像后重试。"
+    fi
+
     rm -rf /usr/local/go
     tar -C /usr/local -xzf /tmp/go.tar.gz
-    rm /tmp/go.tar.gz
+    rm -f /tmp/go.tar.gz
+
+    # 清掉以前版本不一致时 Go 自动下载的 toolchain 缓存（就是多出来的那份 Go）
+    rm -rf "$HOME/go/pkg/mod/golang.org/toolchain@"* 2>/dev/null || true
 
     # 添加到 PATH
     if ! grep -q "/usr/local/go/bin" /etc/profile; then
         echo 'export PATH=$PATH:/usr/local/go/bin' >> /etc/profile
     fi
-    export PATH=$PATH:/usr/local/go/bin
+    configure_go_env
 
-    success "Go 安装完成 (版本: $(go version | awk '{print $3}'))"
+    success "Go 安装完成 (版本: $(/usr/local/go/bin/go version | awk '{print $3}'))"
 }
 
-# 安装 Node.js (用于某些任务脚本)
+# 安装 Node.js (用于 Playwright driver)
 install_nodejs() {
     if command -v node &> /dev/null; then
-        local current_version=$(node -v)
-        info "Node.js 已安装 (版本: $current_version)"
-        return
+        local current_version
+        current_version=$(node -v)
+        local major
+        major=$(echo "$current_version" | sed 's/^v//' | cut -d. -f1)
+        if [ "${major:-0}" -ge 18 ] 2>/dev/null; then
+            info "Node.js 已安装 (版本: $current_version)"
+            return
+        fi
+        warn "Node.js $current_version 过旧（需要 >= 18），将升级"
     fi
 
-    info "安装 Node.js $NODE_VERSION..."
+    info "安装 Node.js v$NODE_VERSION（从大陆镜像下载）..."
 
-    if [ "$PKG_MANAGER" = "apt-get" ]; then
-        curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION}.x | bash -
-        apt-get install -y nodejs
-    else
-        curl -fsSL https://rpm.nodesource.com/setup_${NODE_VERSION}.x | bash -
-        yum install -y nodejs
+    local arch=$(uname -m)
+    case $arch in
+        x86_64) arch="x64" ;;
+        aarch64) arch="arm64" ;;
+        armv7l) arch="armv7l" ;;
+        *) die "不支持的架构: $arch" ;;
+    esac
+
+    local pkg="node-v${NODE_VERSION}-linux-${arch}.tar.gz"
+    # 华为云 Node 镜像路径形如 /nodejs/v20.20.2/node-v20.20.2-linux-x64.tar.gz
+    local urls=(
+        "${NODE_DIST_MIRROR%/}/v${NODE_VERSION}/${pkg}"
+        "${NODE_DIST_FALLBACK%/}/v${NODE_VERSION}/${pkg}"
+        "https://nodejs.org/dist/v${NODE_VERSION}/${pkg}"
+    )
+
+    local ok=0 url
+    for url in "${urls[@]}"; do
+        info "尝试下载: $url"
+        if wget -q --timeout=30 --tries=2 "$url" -O /tmp/node.tar.gz \
+            && [ -s /tmp/node.tar.gz ] \
+            && tar -tzf /tmp/node.tar.gz >/dev/null 2>&1; then
+            ok=1
+            break
+        fi
+        warn "下载失败: $url"
+    done
+
+    if [ "$ok" != "1" ]; then
+        die "Node.js 下载失败。可设置 NODE_DIST_MIRROR 指向可用镜像后重试。"
     fi
+
+    # 解压到 /usr/local，得到 /usr/local/bin/node 和 npm
+    tar -C /usr/local --strip-components=1 -xzf /tmp/node.tar.gz
+    rm -f /tmp/node.tar.gz
 
     success "Node.js 安装完成 (版本: $(node -v))"
 }
@@ -194,10 +304,19 @@ install_playwright() {
     python3 -m venv "$INSTALL_DIR/venv"
     source "$INSTALL_DIR/venv/bin/activate"
 
-    # 安装 playwright
-    pip3 install --quiet playwright camoufox
+    # PyPI 走清华镜像；npm 走 npmmirror，避免 registry.npmjs.org 卡住
+    export PIP_INDEX_URL="$PIP_INDEX"
+    export npm_config_registry="$NPM_REGISTRY"
+    pip3 install --quiet --upgrade pip
+    # 版本锁定：playwright 1.61.0 对应 Chromium 1228，与 Go 侧 driver 1.61.1 一致
+    pip3 install --quiet "playwright==${PLAYWRIGHT_PY_VERSION}" "camoufox[geoip]==${CAMOUFOX_VERSION}"
 
-    # 安装浏览器
+    # Playwright 浏览器默认从 cdn.playwright.dev 下载，大陆经常卡死。
+    # 这里改走 npmmirror 的 playwright 镜像，并装到服务实际读取的目录。
+    export PLAYWRIGHT_DOWNLOAD_HOST
+    export PLAYWRIGHT_BROWSERS_PATH="$INSTALL_DIR/browsers"
+    mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+
     playwright install chromium
     playwright install-deps
 
@@ -211,10 +330,29 @@ clone_repository() {
     if [ -d "$INSTALL_DIR/.git" ]; then
         warn "项目目录已存在，拉取最新代码..."
         cd "$INSTALL_DIR"
-        git pull origin main
+        if ! git pull --ff-only origin main; then
+            warn "直连 GitHub 拉取失败，尝试 gh-proxy 镜像..."
+            git remote set-url origin "${GH_PROXY%/}/${REPO_URL}" || true
+            git pull --ff-only origin main || die "拉取代码失败，请检查网络或设置 GH_PROXY"
+            git remote set-url origin "$REPO_URL" || true
+        fi
     else
         rm -rf "$INSTALL_DIR"
-        git clone "$REPO_URL" "$INSTALL_DIR"
+        if ! git clone "$REPO_URL" "$INSTALL_DIR"; then
+            warn "直连 GitHub 克隆失败，改走大陆 gh-proxy 镜像..."
+            local mirror ok=0
+            for mirror in "$GH_PROXY" "$GH_PROXY_FALLBACK"; do
+                info "尝试: ${mirror%/}/${REPO_URL}"
+                rm -rf "$INSTALL_DIR"
+                if git clone "${mirror%/}/${REPO_URL}" "$INSTALL_DIR"; then
+                    ok=1
+                    # 把 origin 还原成官方地址，后续 update.sh 仍按原逻辑工作
+                    git -C "$INSTALL_DIR" remote set-url origin "$REPO_URL" || true
+                    break
+                fi
+            done
+            [ "$ok" = "1" ] || die "克隆失败。可设置 GH_PROXY 或 REPO_URL 后重试。"
+        fi
     fi
 
     cd "$INSTALL_DIR"
@@ -226,6 +364,10 @@ build_project() {
     info "编译 hwcloud 程序..."
 
     cd "$INSTALL_DIR/go"
+
+    # 强制走大陆 Go 模块代理，并禁止 Go 自动下载 toolchain
+    export GOPROXY="$GOPROXY_MIRROR"
+    export GOTOOLCHAIN=local
 
     # 下载 Go 依赖
     /usr/local/go/bin/go mod download
@@ -348,8 +490,13 @@ Type=simple
 WorkingDirectory=$INSTALL_DIR
 Environment=DISPLAY=:99
 Environment=HWCLOUD_HOME=$INSTALL_DIR
-Environment=PLAYWRIGHT_DRIVER_PATH=$INSTALL_DIR/playwright-driver
 Environment=PLAYWRIGHT_BROWSERS_PATH=$INSTALL_DIR/browsers
+# 首次运行浏览器任务时 playwright-go 需要下载 driver：
+# 这两个镜像分别替代 registry.npmjs.org 和 nodejs.org（大陆直连会卡住）。
+Environment=PLAYWRIGHT_GO_NPM_REGISTRY=$NPM_REGISTRY
+Environment=NODE_MIRROR=$NODE_DIST_MIRROR
+# 复用系统 Node，省掉 playwright-go 再下载一份 Node
+Environment=PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node
 ExecStart=$INSTALL_DIR/go/bin/hwcloud serve --addr :$SERVICE_PORT
 Restart=always
 RestartSec=10

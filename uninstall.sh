@@ -129,10 +129,16 @@ remove_dependencies() {
             sed -i '/\/usr\/local\/go\/bin/d' /etc/profile
             echo "  已删除: Go"
         fi
+        # 删除 Go 自动下载的 toolchain 缓存（版本不匹配时曾多装的那份）
+        rm -rf "$HOME/go/pkg/mod/golang.org/toolchain@"* 2>/dev/null || true
 
         # 删除 Node.js
         if command -v node &> /dev/null; then
-            if command -v apt-get &> /dev/null; then
+            if [ -x "/usr/local/bin/node" ]; then
+                # install.sh 从华为云镜像解压到 /usr/local 的 Node
+                rm -f /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+                rm -rf /usr/local/lib/node_modules /usr/local/include/node
+            elif command -v apt-get &> /dev/null; then
                 apt-get remove -y nodejs
             elif command -v yum &> /dev/null; then
                 yum remove -y nodejs

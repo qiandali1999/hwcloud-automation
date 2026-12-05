@@ -27,6 +27,10 @@ ASSETS="$HERE/assets"
 EXPECT_DRIVER="1.61.1"
 EXPECT_CHROMIUM="1228"
 
+# 大陆网络：Go 依赖走国内代理，禁止自动下载 toolchain
+export GOPROXY="${GOPROXY:-https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}"
+export GOTOOLCHAIN=local
+
 info() { echo -e "\033[36m[build]\033[0m $*"; }
 ok()   { echo -e "\033[32m[build]\033[0m $*"; }
 die()  { echo -e "\033[31m[build] 错误:\033[0m $*" >&2; exit 1; }
@@ -53,6 +57,7 @@ else
     command -v go >/dev/null || die "本机没有 Go。改用: build.sh --from-server root@<ip>"
     info "本地交叉编译 linux/amd64…"
     ( cd "$ROOT/go" && \
+      go mod download && \
       CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
       go build -trimpath -ldflags="-s -w" -o "$ASSETS/hwcloud" ./cmd/hwcloud )
 fi

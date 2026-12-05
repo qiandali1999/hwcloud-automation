@@ -79,13 +79,18 @@ case "$MODE" in
         ;;
 
     download)
-        info "用官方 playwright 下载（需要外网，约 500 MB）…"
+        info "用 playwright 下载（大陆镜像，约 500 MB）…"
         command -v npx >/dev/null || die "需要 node/npx"
+        NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
+        PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST:-https://registry.npmmirror.com/-/binary/playwright}"
         cd "$ASSETS"
+        npm_config_registry="$NPM_REGISTRY" \
+        PLAYWRIGHT_DOWNLOAD_HOST="$PLAYWRIGHT_DOWNLOAD_HOST" \
         PLAYWRIGHT_BROWSERS_PATH="$ASSETS/browsers" \
             npx --yes "playwright@$EXPECT_DRIVER" install chromium
         # driver 本体：从 npm 包解出来
-        npx --yes "playwright@$EXPECT_DRIVER" --version >/dev/null
+        npm_config_registry="$NPM_REGISTRY" \
+            npx --yes "playwright@$EXPECT_DRIVER" --version >/dev/null
         ;;
 
     *)

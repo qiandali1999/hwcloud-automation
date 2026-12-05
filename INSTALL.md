@@ -18,6 +18,34 @@
 - **8899**: Web 控制台（必需）
 - **5901**: VNC 服务器（可选，用于手动处理验证码）
 
+## 🌏 大陆服务器的下载镜像
+
+`install.sh` 已经默认使用国内镜像，不需要手动设置。它解决的典型问题：
+
+- **为什么装了两个 Go**：脚本以前固定装 Go `1.22.0`，而 `go/go.mod` 要求 `go 1.23.1`。Go 1.21+ 的 toolchain 机制发现版本不够，会再去 `proxy.golang.org` 下载一个 `go1.23.1`，于是 `/usr/local/go` 是 1.22.0，模块缓存里又多一份 1.23.1，并且这一步在大陆网络会卡住。
+- 现在脚本直接安装 `1.23.1`，并设置 `GOTOOLCHAIN=local`，不会再自动下载第二个 Go。
+
+| 下载内容 | 官方地址（大陆常卡） | 默认使用的镜像 |
+| --- | --- | --- |
+| Go 二进制包 | `https://go.dev/dl/` | `https://mirrors.aliyun.com/golang/` |
+| Go 模块 | `https://proxy.golang.org` | `https://goproxy.cn`（备用：`https://mirrors.aliyun.com/goproxy/`） |
+| Node.js | `https://nodejs.org/dist/` | `https://mirrors.huaweicloud.com/nodejs/`（备用：`https://registry.npmmirror.com/-/binary/node`） |
+| npm / Playwright driver | `https://registry.npmjs.org` | `https://registry.npmmirror.com` |
+| Playwright 浏览器 | `https://cdn.playwright.dev` | `https://registry.npmmirror.com/-/binary/playwright` |
+| Python 包（pip） | `https://pypi.org/simple` | `https://pypi.tuna.tsinghua.edu.cn/simple` |
+| GitHub 源码 / raw | `https://github.com` | `https://gh-proxy.com/https://github.com/...` |
+
+需要临时直连官方源时，可以在执行脚本前覆盖对应变量，例如：
+
+```bash
+GO_DOWNLOAD_MIRROR=https://go.dev/dl \
+GOPROXY_MIRROR=https://proxy.golang.org,direct \
+NODE_DIST_MIRROR=https://nodejs.org/dist \
+sudo -E bash install.sh
+```
+
+更完整的说明见 [docs/大陆网络镜像.md](./docs/大陆网络镜像.md)。
+
 ## 🚀 一键安装
 
 ### 方法一：使用 curl
@@ -31,6 +59,10 @@ curl -fsSL https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/mai
 ```bash
 wget -qO- https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/main/install.sh | sudo bash
 ```
+
+> 大陆服务器若无法访问 `raw.githubusercontent.com`，在 URL 前加
+> `https://gh-proxy.com/` 即可，例如：
+> `curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/main/install.sh | sudo bash`
 
 ### 方法三：手动下载执行
 
@@ -50,12 +82,12 @@ sudo ./install.sh
 安装脚本会自动安装以下所有组件：
 
 ### 1. 编程语言和运行时
-- **Go 1.22.0**: 用于编译主程序
+- **Go 1.23.1**: 用于编译主程序（与 `go/go.mod` 一致）
 - **Node.js 20**: 用于某些辅助脚本
 - **Python 3**: 用于浏览器自动化
 
 ### 2. 浏览器和自动化工具
-- **Playwright**: 浏览器自动化框架
+- **Playwright 1.61.0**: 浏览器自动化框架（Chromium revision 1228，与 Go 侧 driver 1.61.1 对齐）
 - **Chromium**: 无头浏览器
 - **Camoufox**: 浏览器指纹伪装工具
 - **Xvfb**: 虚拟显示服务器（无桌面环境运行浏览器）

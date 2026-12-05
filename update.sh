@@ -22,6 +22,8 @@ NC='\033[0m'
 
 INSTALL_DIR="/opt/hwcloud-demo"
 GO_BIN="/usr/local/go/bin/go"
+# 与 install.sh 保持一致：大陆服务器走 Go 模块代理，禁止自动切换 toolchain
+GOPROXY_MIRROR="${GOPROXY_MIRROR:-https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}"
 
 info() { echo -e "${BLUE}[INFO]${NC} $*"; }
 success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
@@ -46,6 +48,15 @@ check_installation() {
 
     if ! command -v "$GO_BIN" &> /dev/null; then
         die "未找到 Go 编译器: $GO_BIN"
+    fi
+
+    # 校验本机 Go 版本，避免 GOTOOLCHAIN=local 时 build 才报错
+    local required current
+    required=$(awk '/^go[[:space:]]/{print $2; exit}' "$INSTALL_DIR/go/go.mod" 2>/dev/null || true)
+    current=$("$GO_BIN" version | awk '{print $3}' | sed 's/^go//')
+    if [ -n "$required" ] && \
+       [ "$(printf '%s\n%s\n' "$current" "$required" | sort -V | head -n1)" != "$required" ]; then
+        die "Go 版本 $current 低于 go.mod 要求的 $required。请先执行 install.sh 升级 Go。"
     fi
 }
 
@@ -103,6 +114,10 @@ compile_binary() {
     info "编译新版本..."
 
     cd "$INSTALL_DIR/go"
+
+    # 大陆网络：Go 依赖走国内代理，并禁止 go 命令再下载 toolchain
+    export GOPROXY="$GOPROXY_MIRROR"
+    export GOTOOLCHAIN=local
 
     # 下载依赖
     "$GO_BIN" mod download

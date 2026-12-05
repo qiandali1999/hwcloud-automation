@@ -18,12 +18,21 @@ curl -fsSL https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/mai
 wget -qO- https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/main/install.sh | sudo bash
 ```
 
+> 如果 `raw.githubusercontent.com` 打不开（大陆常见），把地址前面加上
+> `https://gh-proxy.com/`，例如：
+> `curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/main/install.sh | sudo bash`
+
 **安装脚本会自动完成以下操作：**
 - ✅ 安装所有依赖（Go、Node.js、Python、Playwright、Chromium）
+- ✅ 默认使用大陆镜像下载依赖（Go / Go modules / Node / npm / Playwright / pip）
 - ✅ 克隆项目代码并编译
 - ✅ 配置 systemd 服务（开机自启）
 - ✅ 启动 Web 控制台（默认端口 8899）
 - ✅ 配置 VNC 服务（用于手动处理验证码）
+
+> 大陆网络说明：脚本会装 Go 1.23.1（与 `go/go.mod` 一致），并固定 `GOTOOLCHAIN=local`，
+> 不会再因为版本不一致去 `proxy.golang.org` 下载第二个 Go。镜像对照见
+> [docs/大陆网络镜像.md](./docs/大陆网络镜像.md)。
 
 安装完成后访问 `http://你的服务器IP:8899` 即可使用。
 
@@ -68,7 +77,7 @@ wget -qO- https://raw.githubusercontent.com/qiandali1999/hwcloud-automation/main
 
 ## 技术栈
 
-- **语言**：Go 1.22.0+
+- **语言**：Go 1.23.1+（与 `go/go.mod` 保持一致）
 - **浏览器自动化**：Playwright + Camoufox
 - **Web框架**：自建HTTP服务器
 - **部署**：systemd / Docker

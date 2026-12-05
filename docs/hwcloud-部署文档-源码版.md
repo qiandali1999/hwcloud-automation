@@ -44,19 +44,25 @@
 
 **Windows**：下载 https://go.dev/dl/ 的 msi 安装包，装完重启终端。
 
-**Linux**：
+**Linux（大陆服务器建议走阿里云镜像）**：
 
 ```bash
-wget https://go.dev/dl/go1.23.1.linux-amd64.tar.gz
+wget https://mirrors.aliyun.com/golang/go1.23.1.linux-amd64.tar.gz
 rm -rf /usr/local/go && tar -C /usr/local -xzf go1.23.1.linux-amd64.tar.gz
 echo 'export PATH=$PATH:/usr/local/go/bin' >> ~/.bashrc
 source ~/.bashrc
+
+# 关键：go.mod 要求 go 1.23.1。如果本机 Go 版本更低，
+# Go 1.21+ 会去 proxy.golang.org 自动下载 toolchain，大陆网络会卡死。
+# 装对版本后固定 GOTOOLCHAIN=local，并给 Go 模块配置国内代理。
+go env -w GOTOOLCHAIN=local
+go env -w GOPROXY='https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct'
 ```
 
 验证：
 
 ```bash
-go version   # 要 >= go1.23
+go version   # 应为 go1.23.1 或更高
 ```
 
 ### Playwright driver 从哪来
@@ -76,7 +82,9 @@ cd deploy
 
 **办法 2：让程序自己下**
 
-首次运行会自动尝试下载 driver。但国内经常卡在 GitHub，不推荐。
+首次运行会自动尝试下载 driver。`install.sh` 已把
+`PLAYWRIGHT_GO_NPM_REGISTRY` / `NODE_MIRROR` 设成国内镜像；
+手动运行时需要自己 export（见 `docs/大陆网络镜像.md`），否则容易卡在 npmjs / nodejs.org。
 
 **办法 3：手动指定已有路径**
 
