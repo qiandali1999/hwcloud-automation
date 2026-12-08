@@ -494,6 +494,7 @@ function renderAccount(a){
       act('run', 'weekly', '📅 一键周常', 'primary') +
       act('run', 'gallery-publish', '🎨 月度任务', 'success') +
       act('gitcode', a.id, '🔗 GitCode', 'secondary') +
+      act('relogin', '', '🔄 重新登录', 'primary') +
       act('manual', '', '🔑 手动登录', 'secondary') +
       act('beans', '', '💰 积分', 'secondary') +
       act('check', '', '✓ 检查', 'secondary') +

@@ -37,7 +37,8 @@ docker ps --filter "name=^${CONTAINER}$" --format '{{.Names}}' | grep -q . \
 info "在容器内安装 Python 包（camoufox $CAMOUFOX_VER / playwright $PLAYWRIGHT_VER）…"
 docker exec "$CONTAINER" /opt/hwcloud-demo/venv/bin/pip install --no-cache-dir \
     -i "$PYPI" \
-    "camoufox[geoip]==${CAMOUFOX_VER}" "playwright==${PLAYWRIGHT_VER}"
+    "camoufox[geoip]==${CAMOUFOX_VER}" "playwright==${PLAYWRIGHT_VER}" \
+    "opencv-python-headless>=4.8"
 
 info "下载 Camoufox 浏览器（约 2.4 GB，走镜像加速）…"
 info "  下载到容器的 /opt/hwcloud-demo/camoufox/，该目录映射到宿主机"

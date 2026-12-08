@@ -344,18 +344,21 @@ class Session:
         self.page.set_default_timeout(60000)
 
         async def on_req(req):
+            # 短信相关请求单独记下来，用来确认「获取验证码」是否真发出。
+            # 必须放在 POST/body 过滤之前：发码接口不一定是带 body 的 POST。
+            # 排除 GET verifycode?index=（那是图形验证码图片，不是发短信）。
+            u = req.url.lower()
+            if (req.method == "POST"
+                    and any(k in u for k in ("smscode", "sendsms", "sendcode",
+                                             "getcode", "verifycode", "authcode"))):
+                self.sms_requests.append({"url": req.url[:150],
+                                          "body": (req.post_data or "")[:200]})
+                log(f"[{self.phone}] 抓到短信请求 {req.url[:80]}")
             if req.method != "POST":
                 return
             body = req.post_data or ""
             if not body:
                 return
-            # 短信相关请求单独记下来，用来确认「获取验证码」是否真发出
-            u = req.url.lower()
-            if any(k in u for k in ("smscode", "sendsms", "sendcode", "getcode",
-                                    "verifycode")):
-                self.sms_requests.append({"url": req.url[:150],
-                                          "body": body[:200]})
-                log(f"[{self.phone}] 抓到短信请求 {req.url[:80]}")
             # unionLoginByPwd 的请求体里有 anonymousLoginID，
             # 信任设备要用，先抓下来
             if "unionloginbypwd" in u:
@@ -490,6 +493,40 @@ class Session:
             # 如果短信请求没发出去，说明按钮还没点或点错了。
             if not self.sms_requests:
                 await self._click_get_code()
+
+            # 点「获取验证码」后易盾可能再弹一次拼图滑块，过了才真正发短信
+            if not self.sms_requests:
+                try:
+                    has_slider = await self.page.evaluate(
+                        "() => document.body.innerText.includes('请完成安全验证')")
+                except Exception:
+                    has_slider = False
+                if has_slider:
+                    log(f"[{self.phone}] 获取验证码触发滑块，自动过")
+                    passed = False
+                    for attempt in range(3):
+                        if await self._solve_slider():
+                            passed = True
+                            break
+                        log(f"[{self.phone}] 滑块第 {attempt+1} 轮未过，换图重试")
+                        await asyncio.sleep(1.5)
+                    if passed:
+                        for _ in range(12):
+                            if self.sms_requests:
+                                break
+                            # 兜底：页面出现倒计时/「重新获取」也说明短信已发出
+                            try:
+                                cd = await self.page.evaluate(r"""() => {
+                                    const t = document.body.innerText || '';
+                                    return /重新获取|\d+\s*(秒|s)\s*(后|重)/.test(t);
+                                }""")
+                            except Exception:
+                                cd = False
+                            if cd:
+                                self.sms_requests.append({"url": "ui-countdown", "body": ""})
+                                log(f"[{self.phone}] 页面出现倒计时，判定短信已发出")
+                                break
+                            await asyncio.sleep(0.5)
 
             if not self.sms_requests:
                 self.stage = "sms_not_sent"
@@ -801,7 +838,7 @@ class Session:
             cands = [c for c in cands if not (c in seen or seen.add(c))]
             log(f"[{self.phone}] 缩放 {scale:.3f}（{natural}→{cssw}）候选位移 {cands}")
 
-            ok = await self._try_drag_distances(cands)
+            ok = await self._try_drag_distances(cands[:1])
             return ok
         except Exception as e:
             log(f"[{self.phone}] 滑块处理异常: {e}")
@@ -902,7 +939,7 @@ class Session:
         # 注意用 await 等整个序列跑完再返回，不用 window 标志位——
         # 标志位方式下 Python 侧可能在轨迹还没跑完时就去做别的操作，
         # 把后续事件插进拖动中间，轨迹就乱了。
-        ok = await self.page.evaluate("""async ([x0, y0, pts, totalMs]) => {
+        ok = await self.page.evaluate("""async ([x0, y0, pts, totalMs, T]) => {
             const el = document.querySelector('.yidun_slider');
             if (!el) return {err: 'no slider'};
             const mk = (type, x, y) => new PointerEvent(type, {
@@ -921,18 +958,47 @@ class Session:
             };
             const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+            // 拼图块位移 = 滑块位移 × (图宽-块宽)/(轨道宽-滑块宽)，不是 1:1。
+            // T 是拼图块要到的位置，轨迹按比例放大，最后读块的真实位置闭环微调。
+            const jig = document.querySelector('.yidun_jigsaw');
+            const bgi = document.querySelector('.yidun_bg-img');
+            const ctl = document.querySelector('.yidun_control');
+            const sw = el.getBoundingClientRect().width;
+            let k = 1;
+            if (jig && bgi && ctl) {
+                const a = ctl.getBoundingClientRect().width - sw;
+                const b = bgi.getBoundingClientRect().width - jig.getBoundingClientRect().width;
+                if (a > 0 && b > 0) k = a / b;
+            }
+            const jl = () => jig.getBoundingClientRect().x - bgi.getBoundingClientRect().x;
+            const jl0 = (jig && bgi) ? jl() : 0;
+
             fire('pointerdown', x0, y0);
             await sleep(120);
             const N = pts.length;
+            let cur = x0;
             for (let i = 0; i < N; i++) {
                 const [x, y] = pts[i];
                 await sleep(totalMs / N * (0.7 + Math.random() * 0.6));
-                fire('pointermove', x, y);
+                cur = x0 + (x - x0) * k;
+                fire('pointermove', cur, y);
+            }
+            let fixes = 0;
+            if (jig && bgi) {
+                for (let t = 0; t < 6; t++) {
+                    await sleep(60 + Math.random() * 60);
+                    const err = T - (jl() - jl0);
+                    if (Math.abs(err) <= 0.8) break;
+                    cur += err * k;
+                    fire('pointermove', cur, y0 + (Math.random() - 0.5));
+                    fixes++;
+                }
             }
             await sleep(150);
-            fire('pointerup', pts[N - 1][0], pts[N - 1][1]);
-            return {ok: true, n: N, totalMs};
-        }""", [x0, y0, pts, random.randint(320, 620)])
+            fire('pointerup', cur, y0);
+            const fin = (jig && bgi) ? Math.round((jl() - jl0) * 10) / 10 : null;
+            return {ok: true, n: N, totalMs, k: Math.round(k * 1000) / 1000, fixes, T, fin};
+        }""", [x0, y0, pts, random.randint(320, 620), distance])
 
         log(f"[{self.phone}] 拖动派发 {ok} 距离={distance:.1f}px")
 
@@ -979,8 +1045,11 @@ class Session:
                 if await loc.count() == 0:
                     continue
                 await loc.click(timeout=3000, force=True)
-                log(f"[{self.phone}] 点击「获取验证码」成功（{sel}）")
-                return True
+                await asyncio.sleep(2)
+                if self.sms_requests:
+                    log(f"[{self.phone}] 点击「获取验证码」成功（{sel}）")
+                    return True
+                log(f"[{self.phone}] 点了 {sel} 但没发出短信请求，换下一个")
             except Exception as e:
                 log(f"[{self.phone}] 获取验证码 {sel}: {type(e).__name__}")
                 continue
@@ -1231,7 +1300,7 @@ class Session:
                 const cands = [];
                 document.querySelectorAll('button, a, div, span, input[type=button]').forEach(el => {
                     const t = (el.innerText || el.value || '').trim();
-                    if (t === '验证' || t === '确定' || t === '提交') {
+                    if (t === '验证' || t === '确定' || t === '提交' || t === '继续登录') {
                         const rc = el.getBoundingClientRect();
                         if (rc.width > 30 && rc.height > 15)
                             cands.push({el, area: rc.width * rc.height,
@@ -1255,7 +1324,7 @@ class Session:
             log(f"[{self.phone}] JS 点击验证失败: {e}")
 
         if not clicked:
-            for sel in ['button:has-text("验证")', 'text=验证']:
+            for sel in ['button:has-text("继续登录")', 'button:has-text("验证")', 'text=验证']:
                 try:
                     loc = self.page.locator(sel).first
                     await loc.click(timeout=4000, force=True)

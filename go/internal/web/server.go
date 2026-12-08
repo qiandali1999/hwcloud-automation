@@ -3476,7 +3476,7 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tok := s.auth.issue(req.Username)
-	setCookie(w, tok)
+	setCookie(w, r, tok)
 	svcLog("[auth] 管理员账号已创建: %s（来自 %s）", req.Username, clientIP(r))
 	writeJSON(w, map[string]any{"ok": true, "username": req.Username})
 }
@@ -3505,7 +3505,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := s.auth.issue(req.Username)
-	setCookie(w, tok)
+	setCookie(w, r, tok)
 	fmt.Printf("[auth] 登录成功: %s（来自 %s）\n", req.Username, clientIP(r))
 	writeJSON(w, map[string]any{"ok": true, "username": req.Username})
 }
@@ -3556,8 +3556,13 @@ func (s *Server) handleAuthUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
-func setCookie(w http.ResponseWriter, tok string) {
+func setCookie(w http.ResponseWriter, r *http.Request, tok string) {
 	name, maxAge, httpOnly, secure, path, sameSite := cookieOpts()
+	// 直接用 http://IP:端口 访问时浏览器会丢弃 Secure cookie，导致登录后立刻回到登录页。
+	// 只有 HTTPS（直连 TLS 或反代标明 https）才用 Secure+None，否则退回 Lax。
+	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		secure, sameSite = false, http.SameSiteLaxMode
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     name,
 		Value:    tok,

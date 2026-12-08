@@ -309,7 +309,7 @@ install_playwright() {
     export npm_config_registry="$NPM_REGISTRY"
     pip3 install --quiet --upgrade pip
     # 版本锁定：playwright 1.61.0 对应 Chromium 1228，与 Go 侧 driver 1.61.1 一致
-    pip3 install --quiet "playwright==${PLAYWRIGHT_PY_VERSION}" "camoufox[geoip]==${CAMOUFOX_VERSION}"
+    pip3 install --quiet "playwright==${PLAYWRIGHT_PY_VERSION}" "camoufox[geoip]==${CAMOUFOX_VERSION}" "opencv-python-headless>=4.8"
 
     # Playwright 浏览器默认从 cdn.playwright.dev 下载，大陆经常卡死。
     # 这里改走 npmmirror 的 playwright 镜像，并装到服务实际读取的目录。

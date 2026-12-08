@@ -120,7 +120,8 @@ RUN python3 -m venv /opt/hwcloud-demo/venv \
         -i https://pypi.tuna.tsinghua.edu.cn/simple \
     && /opt/hwcloud-demo/venv/bin/pip install --no-cache-dir \
         -i https://pypi.tuna.tsinghua.edu.cn/simple \
-        "camoufox[geoip]==0.5.8" "playwright==1.62.0" "websockify==0.13.0"
+        "camoufox[geoip]==0.5.8" "playwright==1.62.0" "websockify==0.13.0" \
+        "opencv-python-headless>=4.8"
 
 # 预下载浏览器到镜像内的 baked 目录。
 #
