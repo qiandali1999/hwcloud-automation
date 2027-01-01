@@ -12,7 +12,21 @@ import (
 	"hwcloud/internal/fsutil"
 )
 
+func ensureHomeDir() {
+	if os.Getenv("HOME") != "" {
+		return
+	}
+	fallback := os.Getenv("HWCLOUD_HOME")
+	if fallback == "" {
+		fallback = config.Root()
+	}
+	if fallback != "" {
+		_ = os.Setenv("HOME", fallback)
+	}
+}
+
 func EnsureDriver() error {
+	ensureHomeDir()
 	if os.Getenv("PLAYWRIGHT_DRIVER_PATH") != "" {
 		return nil
 	}

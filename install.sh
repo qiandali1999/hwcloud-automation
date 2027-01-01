@@ -488,6 +488,7 @@ Requires=hwcloud-xvfb.service
 [Service]
 Type=simple
 WorkingDirectory=$INSTALL_DIR
+Environment=HOME=/root
 Environment=DISPLAY=:99
 Environment=HWCLOUD_HOME=$INSTALL_DIR
 Environment=PLAYWRIGHT_BROWSERS_PATH=$INSTALL_DIR/browsers
